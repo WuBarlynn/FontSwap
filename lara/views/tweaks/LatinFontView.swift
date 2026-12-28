@@ -15,6 +15,7 @@ struct LatinFontView: View {
     @State private var showImporter = false
 
     private let fonts: [(title: String, resource: String)] = [
+        ("975圆体 (英文)", "LXGW975Yuan-Latin"),
         ("Chococooky", "Chococooky"),
         ("Comic Sans MS", "Comic_Sans_MS"),
         ("DejaVu Sans Condensed", "DejaVu_Sans_Condensed"),
