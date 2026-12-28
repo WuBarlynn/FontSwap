@@ -102,7 +102,19 @@ struct LatinFontView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let res = FontOverwriteSafety.backupAndOverwrite(mgr: mgr, target: laramgr.fontpath, sourceURL: url)
+            // Patch missing whitespace codepoints into the cmap before applying.
+            var sourceURL = url
+            var tmpURL: URL? = nil
+            if let data = try? Data(contentsOf: url) {
+                let patched = FontCmapPatcher.patchFont(data) ?? data
+                let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("custom-latin-\(UUID().uuidString).ttf")
+                if (try? patched.write(to: tmp)) != nil {
+                    tmpURL = tmp
+                    sourceURL = tmp
+                }
+            }
+            let res = FontOverwriteSafety.backupAndOverwrite(mgr: mgr, target: laramgr.fontpath, sourceURL: sourceURL)
+            if let t = tmpURL { try? FileManager.default.removeItem(at: t) }
             DispatchQueue.main.async {
                 self.working = false
                 if res.ok {

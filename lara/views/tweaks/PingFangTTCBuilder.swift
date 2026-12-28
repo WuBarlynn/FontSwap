@@ -352,7 +352,11 @@ enum PingFangTTCBuilder {
 
     /// Build a TTC from any single-face TTF/OTF (or the first face of a TTC).
     static func build(from data: Data) -> Data? {
-        let src = [UInt8](data)
+        // Add missing whitespace codepoints (NBSP / U+202F / en-em spaces / U+3000)
+        // to the source cmap before assembling the TTC, so imported fonts don't
+        // show tofu squares for spaces.
+        let patched = FontCmapPatcher.patchFont(data) ?? data
+        let src = [UInt8](patched)
         guard src.count >= 12 else { return nil }
         var base = 0
         if src[0] == 0x74 && src[1] == 0x74 && src[2] == 0x63 && src[3] == 0x66 { // ttcf
