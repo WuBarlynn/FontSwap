@@ -147,8 +147,30 @@ enum FontCmapPatcher {
 
     // MARK: - cmap patch
 
-    /// Patch a 'cmap' table: every whitespace cp maps to the space glyph.
-    static func patchCmap(_ table: [UInt8]) -> [UInt8]? {
+    private static func stripCJKCodepoint(_ cp: UInt32) -> Bool {
+        (cp >= 0x2E80 && cp <= 0x2FFF) || (cp >= 0x3000 && cp <= 0x303F) ||
+        (cp >= 0x3040 && cp <= 0x30FF) || (cp >= 0x3100 && cp <= 0x33FF) ||
+        (cp >= 0xFE30 && cp <= 0xFE4F) || (cp >= 0xFE50 && cp <= 0xFE6F) ||
+        (cp >= 0xFF00 && cp <= 0xFFEF) || cp == 0x00AD || cp == 0x2015
+    }
+
+    private static func filterRanges(_ g: [(UInt32, UInt32, Int)]) -> [(UInt32, UInt32, Int)] {
+        var out: [(UInt32, UInt32, Int)] = []
+        for (st, en, sg) in g {
+            var cur = st
+            while cur <= en {
+                if stripCJKCodepoint(cur) { cur += 1; continue }
+                var e = cur
+                while e < en && !stripCJKCodepoint(e + 1) { e += 1 }
+                out.append((cur, e, sg + Int(cur - st)))
+                cur = e + 1
+            }
+        }
+        return out
+    }
+
+    /// Patch a 'cmap' table: whitespace/dot codepoints, optional CJK stripping for Latin imports.
+    static func patchCmap(_ table: [UInt8], latinMode: Bool = false, zeroGid: Int? = nil) -> [UInt8]? {
         guard table.count >= 4 else { return nil }
         let n = be16(table, 2)
         var fmt4Off: Int? = nil
@@ -166,6 +188,10 @@ enum FontCmapPatcher {
 
         var map4: [UInt32: Int]? = fmt4Off.flatMap { parseFormat4(table, $0) }
         var g12: [(UInt32, UInt32, Int)]? = fmt12Off.flatMap { parseFormat12(table, $0) }
+        if latinMode {
+            map4 = map4.map { $0.filter { !stripCJKCodepoint($0.key) } }
+            g12 = g12.map { filterRanges($0) }
+        }
 
         // find space glyph
         var spaceGid: Int? = nil
@@ -182,12 +208,19 @@ enum FontCmapPatcher {
             if let g = g12 { if let gg = format12Glyph(g, cand) { dotGid = gg; break } }
             if dotGid == nil, let m = map4 { if let gg = m[cand] { dotGid = gg; break } }
         }
+        var extraDots = dotCodepoints
+        if latinMode { extraDots += [0x30FB, 0xFF65, 0xFE45, 0xFE46] }
+        extraDots.append(0xF79A) // SFUI password-dot PUA glyph
+        let zeroCps: [UInt32] = [0xFFFC, 0x2060, 0x2028, 0x2029, 0xFEFF]
         if var m = map4 {
             for cp in spaceCodepoints where cp <= 0xFFFF {
                 if m[cp] == nil { m[cp] = sp }
             }
             if let dg = dotGid {
-                for cp in dotCodepoints where cp <= 0xFFFF && m[cp] == nil { m[cp] = dg }
+                for cp in extraDots where cp <= 0xFFFF && m[cp] == nil { m[cp] = dg }
+            }
+            if let zg = zeroGid {
+                for cp in zeroCps where m[cp] == nil { m[cp] = zg }
             }
             map4 = m
         }
@@ -196,8 +229,13 @@ enum FontCmapPatcher {
                 g.append((cp, cp, sp))
             }
             if let dg = dotGid {
-                for cp in dotCodepoints where !format12Contains(g, cp) {
+                for cp in extraDots where !format12Contains(g, cp) {
                     g.append((cp, cp, dg))
+                }
+            }
+            if let zg = zeroGid {
+                for cp in zeroCps where !format12Contains(g, cp) {
+                    g.append((cp, cp, zg))
                 }
             }
             g.sort { $0.0 < $1.0 }
@@ -521,6 +559,113 @@ enum FontCmapPatcher {
         for t in ["GPOS", "fpgm", "prep", "cvt ", "VDMX", "LTSH", "hdmx"] { m.removeValue(forKey: t) }
     }
 
+    private static func glyphMapFromCmap(_ table: [UInt8]) -> [UInt32: Int] {
+        var out: [UInt32: Int] = [:]
+        guard table.count >= 4 else { return out }
+        let n = be16(table, 2)
+        for i in 0..<n {
+            let p = 4 + i * 8
+            guard p + 8 <= table.count else { break }
+            let off = be32(table, p + 4)
+            guard off + 2 <= table.count else { continue }
+            let fmt = be16(table, off)
+            if fmt == 4, let m = parseFormat4(table, off) {
+                for (k, v) in m where out[k] == nil { out[k] = v }
+            } else if fmt == 12, let g = parseFormat12(table, off) {
+                for (st, en, sg) in g {
+                    if st > 0x10FFFF { continue }
+                    let hi = min(en, 0x10FFFF)
+                    var cp = st
+                    while cp <= hi { if out[cp] == nil { out[cp] = sg + Int(cp - st) }; cp += 1 }
+                }
+            }
+        }
+        return out
+    }
+
+    private static func hmtxAdvance(_ srcMap: [String: [UInt8]], _ gid: Int) -> Int? {
+        guard let hmtx = srcMap["hmtx"], let hhea = srcMap["hhea"], hhea.count >= 36,
+              let maxp = srcMap["maxp"], maxp.count >= 6 else { return nil }
+        let nHM = be16(hhea, 34)
+        let numGlyphs = be16(maxp, 4)
+        guard gid >= 0, gid < numGlyphs, nHM > 0 else { return nil }
+        if gid < nHM {
+            guard gid * 4 + 2 <= hmtx.count else { return nil }
+            return be16(hmtx, gid * 4)
+        }
+        guard (nHM - 1) * 4 + 2 <= hmtx.count else { return nil }
+        return be16(hmtx, (nHM - 1) * 4)
+    }
+
+    private static func findZeroWidthGlyph(_ srcMap: [String: [UInt8]], cmapMap: [UInt32: Int]) -> Int? {
+        for cp: UInt32 in [0x200B, 0x200C, 0x200D, 0xFEFF, 0x2060, 0x2061, 0x2062, 0x2063, 0x180E] {
+            if let g = cmapMap[cp], g != 0, let adv = hmtxAdvance(srcMap, g), adv == 0 { return g }
+        }
+        guard let hmtx = srcMap["hmtx"], let hhea = srcMap["hhea"], hhea.count >= 36,
+              let maxp = srcMap["maxp"], maxp.count >= 6 else { return nil }
+        let nHM = be16(hhea, 34), numGlyphs = be16(maxp, 4)
+        guard nHM > 0, hmtx.count >= nHM * 4 else { return nil }
+        if let head = srcMap["head"], head.count >= 54, let glyf = srcMap["glyf"], let loca = srcMap["loca"] {
+            let idxFmt = be16(head, 50)
+            func locaOff(_ i: Int) -> Int? {
+                if idxFmt == 0 {
+                    guard i * 2 + 2 <= loca.count else { return nil }
+                    return be16(loca, i * 2) * 2
+                }
+                guard i * 4 + 4 <= loca.count else { return nil }
+                return be32(loca, i * 4)
+            }
+            for gid in 1..<numGlyphs {
+                if let adv = hmtxAdvance(srcMap, gid), adv == 0,
+                   let a = locaOff(gid), let b = locaOff(gid + 1), b > a, a + 2 <= glyf.count,
+                   i16(glyf, a) == 0 { return gid }
+            }
+        }
+        for gid in 1..<numGlyphs {
+            if let adv = hmtxAdvance(srcMap, gid), adv == 0 { return gid }
+        }
+        return nil
+    }
+
+    /// iOS 27 PingFang centers fullwidth punctuation inside the em box (GSUB locl); replicate it
+    /// for imported Chinese fonts by adjusting the glyphs' left side bearing in hmtx.
+    private static func centerFullwidthPunctuation(_ srcMap: inout [String: [UInt8]]) {
+        guard var hmtx = srcMap["hmtx"], let head = srcMap["head"], head.count >= 54,
+              let hhea = srcMap["hhea"], hhea.count >= 36, let maxp = srcMap["maxp"], maxp.count >= 6,
+              let glyf = srcMap["glyf"], let loca = srcMap["loca"], let cmap = srcMap["cmap"] else { return }
+        let cmapMap = glyphMapFromCmap(cmap)
+        let nHM = be16(hhea, 34), numGlyphs = be16(maxp, 4)
+        guard nHM > 0, nHM <= numGlyphs else { return }
+        let idxFmt = be16(head, 50)
+        func locaOff(_ i: Int) -> Int? {
+            if idxFmt == 0 {
+                guard i * 2 + 2 <= loca.count else { return nil }
+                return be16(loca, i * 2) * 2
+            }
+            guard i * 4 + 4 <= loca.count else { return nil }
+            return be32(loca, i * 4)
+        }
+        let cps: [UInt32] = [0x3001, 0x3002, 0xFF01, 0xFF0C, 0xFF0E, 0xFF1A, 0xFF1B, 0xFF1F]
+        var changed = false
+        for cp in cps {
+            guard let gid = cmapMap[cp], gid > 0,
+                  let a = locaOff(gid), let b = locaOff(gid + 1), b >= a + 10, a + 10 <= glyf.count else { continue }
+            if i16(glyf, a) <= 0 { continue }
+            let xmin = i16(glyf, a + 2), xmax = i16(glyf, a + 6)
+            let width = xmax - xmin
+            let adv = hmtxAdvance(srcMap, gid) ?? 0
+            guard adv > width else { continue }
+            let desired = (adv - width) / 2
+            if gid < nHM, gid * 4 + 2 <= hmtx.count {
+                setI16(&hmtx, gid * 4 + 2, desired); changed = true
+            } else if gid >= nHM {
+                let o = nHM * 4 + (gid - nHM) * 2
+                if o + 2 <= hmtx.count { setI16(&hmtx, o, desired); changed = true }
+            }
+        }
+        if changed { srcMap["hmtx"] = hmtx }
+    }
+
     // MARK: - whole font patch
 
     /// Returns font data with a patched cmap and SFUI-compatible tables.
@@ -535,26 +680,24 @@ enum FontCmapPatcher {
         let sfnt = Array(src[0..<4])
         let numTables = be16(src, 4)
         guard numTables > 0, 12 + numTables * 16 <= src.count else { return nil }
-        var tabs: [(tag: [UInt8], data: [UInt8])] = []
-        tabs.reserveCapacity(numTables)
         var srcMap: [String: [UInt8]] = [:]
         for i in 0..<numTables {
             let p = 12 + i * 16
             let tag = Array(src[p..<p + 4])
             let off = be32(src, p + 8); let len = be32(src, p + 12)
             guard off >= 0, len >= 0, off + len <= src.count else { return nil }
-            var td = Array(src[off..<off + len])
             let tagStr = String(bytes: tag, encoding: .ascii) ?? ""
-            if tagStr == "cmap" {
-                guard let patched = patchCmap(td) else { return nil }
-                td = patched
-            } else if tagStr == "name" {
-                // Rename to .SFUI-Regular / System Font so iOS treats it as the system font
-                td = systemNameTable()
-            }
-            tabs.append((tag, td))
-            srcMap[tagStr] = td
+            srcMap[tagStr] = Array(src[off..<off + len])
         }
+        guard let rawCmap = srcMap["cmap"] else { return nil }
+        let baseMap = glyphMapFromCmap(rawCmap)
+        let zeroGid = findZeroWidthGlyph(srcMap, cmapMap: baseMap)
+        guard let patchedCmap = patchCmap(rawCmap, latinMode: template != nil, zeroGid: zeroGid) else { return nil }
+        srcMap["cmap"] = patchedCmap
+        // Rename to .SFUI-Regular / System Font so iOS treats it as the system font
+        srcMap["name"] = systemNameTable()
+        if template == nil { centerFullwidthPunctuation(&srcMap) }
+        var tabs: [(tag: [UInt8], data: [UInt8])] = srcMap.map { (tag: Array($0.key.utf8), data: $0.value) }
         if let template = template, srcMap["glyf"] != nil,
            let maxp = srcMap["maxp"], maxp.count >= 6,
            let tplMap = parseTables([UInt8](template)),

@@ -108,10 +108,11 @@ struct LatinFontView: View {
             var sourceURL = url
             var tmpURL: URL? = nil
             if let data = try? Data(contentsOf: url) {
-                let backup = FontOverwriteSafety.backupURL(for: laramgr.fontpath)
-                var template = try? Data(contentsOf: backup)
+                // Always use the bundled, verified SFUI-compatible template (contains fvar/STAT/avar/trak/MERG/meta/name).
+                var template = Bundle.main.url(forResource: "LXGW975Yuan-Latin", withExtension: "ttf").flatMap { try? Data(contentsOf: $0) }
                 if template == nil || (template?.count ?? 0) < 12 {
-                    template = FontOverwriteSafety.readFile(mgr, laramgr.fontpath)
+                    let backup = FontOverwriteSafety.backupURL(for: laramgr.fontpath)
+                    template = try? Data(contentsOf: backup)
                 }
                 let patched = FontCmapPatcher.patchFont(data, template: template) ?? data
                 let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("custom-latin-\(UUID().uuidString).ttf")
