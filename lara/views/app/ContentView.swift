@@ -397,10 +397,6 @@ struct ContentView: View {
                 mgr.respring()
             })
             
-            Button("Panic!", action: {
-                mgr.panic()
-            })
-            
             if isdebugged() {
                 Button("Detach Debugger", action: {
                     exit(0)

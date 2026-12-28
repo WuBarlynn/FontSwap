@@ -5,12 +5,14 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct LatinFontView: View {
     @ObservedObject var mgr: laramgr
     @State private var status: String = ""
     @State private var working = false
     @State private var showRespringPrompt = false
+    @State private var showImporter = false
 
     private let fonts: [(title: String, resource: String)] = [
         ("Chococooky", "Chococooky"),
@@ -51,6 +53,10 @@ struct LatinFontView: View {
                     }
                     .disabled(working || !mgr.dsready)
                 }
+                Button("选择字体文件并应用…") { showImporter = true }
+                    .disabled(working || !mgr.dsready)
+                Text("选任意英文 .ttf/.otf（文件需小于原 SFUI.ttf，约 7.5MB）")
+                    .font(.caption).foregroundStyle(.secondary)
             } header: {
                 Text("英文字体 (SFUI)")
             }
@@ -75,6 +81,35 @@ struct LatinFontView: View {
             Button("稍后", role: .cancel) { }
         } message: {
             Text("字体已写入并清理字体缓存。注销（Respring）后生效，现在注销吗？")
+        }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                applyCustom(url: url)
+            }
+        }
+    }
+
+    private func applyCustom(url: URL) {
+        guard !working else { return }
+        working = true
+        status = "正在应用 \(url.lastPathComponent)…"
+        mgr.logmsg("[LatinFont] custom import \(url.lastPathComponent)")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let res = FontOverwriteSafety.backupAndOverwrite(mgr: mgr, target: laramgr.fontpath, sourceURL: url)
+            DispatchQueue.main.async {
+                self.working = false
+                if res.ok {
+                    lara_flush_font_caches()
+                    self.status = "已应用 \(url.lastPathComponent)，等待注销生效"
+                    mgr.logmsg("[LatinFont] custom applied: \(res.message)")
+                    self.showRespringPrompt = true
+                } else {
+                    self.status = res.message
+                    mgr.logmsg("[LatinFont] custom failed: \(res.message)")
+                }
+            }
         }
     }
 
