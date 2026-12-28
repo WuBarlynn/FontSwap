@@ -299,11 +299,234 @@ enum FontCmapPatcher {
         return out
     }
 
+    // MARK: - upem normalization (TrueType glyf)
+
+    private static func i16(_ b: [UInt8], _ o: Int) -> Int {
+        guard o + 2 <= b.count else { return 0 }
+        let v = be16(b, o)
+        return v >= 0x8000 ? v - 0x10000 : v
+    }
+    private static func setI16(_ a: inout [UInt8], _ o: Int, _ v: Int) {
+        guard o + 2 <= a.count else { return }
+        let u = v & 0xFFFF
+        a[o] = UInt8((u >> 8) & 0xFF); a[o + 1] = UInt8(u & 0xFF)
+    }
+    private static func putI16(_ a: inout [UInt8], _ v: Int) { put16(&a, v & 0xFFFF) }
+    private static func scl(_ v: Double) -> Int { Int(v.rounded()) }
+
+    private static func scaleGlyph(_ g: [UInt8], _ factor: Double) -> [UInt8] {
+        guard g.count >= 10 else { return g }
+        let nc = i16(g, 0)
+        if nc == 0 {
+            var out = g
+            for k in 0..<4 { setI16(&out, 2 + k * 2, scl(Double(i16(g, 2 + k * 2)) * factor)) }
+            return out
+        }
+        if nc > 0 {
+            var pos = 10
+            guard pos + nc * 2 + 2 <= g.count else { return g }
+            var endPts: [Int] = []
+            for _ in 0..<nc { endPts.append(be16(g, pos)); pos += 2 }
+            let nPts = (endPts.last ?? -1) + 1
+            let instrLen = be16(g, pos); pos += 2 + instrLen
+            guard nPts > 0, pos <= g.count else { return g }
+            var flags: [UInt8] = []
+            flags.reserveCapacity(nPts)
+            while flags.count < nPts {
+                guard pos < g.count else { break }
+                let f = g[pos]; pos += 1
+                flags.append(f)
+                if f & 0x08 != 0 {
+                    guard pos < g.count else { break }
+                    let r = Int(g[pos]); pos += 1
+                    for _ in 0..<r where flags.count < nPts { flags.append(f) }
+                }
+            }
+            let n = flags.count
+            var xs: [Int] = []; xs.reserveCapacity(n)
+            var x = 0
+            for f in flags {
+                let dx: Int
+                if f & 0x02 != 0 {
+                    let b = pos < g.count ? Int(g[pos]) : 0; pos += 1
+                    dx = (f & 0x10 != 0) ? b : -b
+                } else if f & 0x10 != 0 { dx = 0 }
+                else { dx = i16(g, pos); pos += 2 }
+                x += dx; xs.append(x)
+            }
+            var ys: [Int] = []; ys.reserveCapacity(n)
+            var y = 0
+            for f in flags {
+                let dy: Int
+                if f & 0x04 != 0 {
+                    let b = pos < g.count ? Int(g[pos]) : 0; pos += 1
+                    dy = (f & 0x20 != 0) ? b : -b
+                } else if f & 0x20 != 0 { dy = 0 }
+                else { dy = i16(g, pos); pos += 2 }
+                y += dy; ys.append(y)
+            }
+            let sxs = xs.map { scl(Double($0) * factor) }
+            let sys = ys.map { scl(Double($0) * factor) }
+            let xmin = sxs.min() ?? 0, xmax = sxs.max() ?? 0
+            let ymin = sys.min() ?? 0, ymax = sys.max() ?? 0
+            var out: [UInt8] = []
+            putI16(&out, nc); putI16(&out, xmin); putI16(&out, ymin); putI16(&out, xmax); putI16(&out, ymax)
+            for e in endPts { put16(&out, e) }
+            put16(&out, 0) // drop old instructions (hinting is invalid after scaling)
+            var newFlags: [UInt8] = []
+            var xBytes: [UInt8] = []
+            var yBytes: [UInt8] = []
+            var px = 0, py = 0
+            for i in 0..<n {
+                var f: UInt8 = flags[i] & 0x01
+                let dx = sxs[i] - px; px = sxs[i]
+                let dy = sys[i] - py; py = sys[i]
+                if dx == 0 { f |= 0x10 }
+                else if dx >= -255 && dx <= 255 {
+                    f |= 0x02
+                    if dx > 0 { f |= 0x10; xBytes.append(UInt8(dx)) } else { xBytes.append(UInt8(-dx)) }
+                } else {
+                    xBytes.append(UInt8((dx >> 8) & 0xFF)); xBytes.append(UInt8(dx & 0xFF))
+                }
+                if dy == 0 { f |= 0x20 }
+                else if dy >= -255 && dy <= 255 {
+                    f |= 0x04
+                    if dy > 0 { f |= 0x20; yBytes.append(UInt8(dy)) } else { yBytes.append(UInt8(-dy)) }
+                } else {
+                    yBytes.append(UInt8((dy >> 8) & 0xFF)); yBytes.append(UInt8(dy & 0xFF))
+                }
+                newFlags.append(f)
+            }
+            out += newFlags; out += xBytes; out += yBytes
+            return out
+        }
+        // composite glyph
+        var out = g
+        for k in 0..<4 { setI16(&out, 2 + k * 2, scl(Double(i16(g, 2 + k * 2)) * factor)) }
+        var pos = 10
+        while pos + 4 <= g.count {
+            let flags = be16(g, pos)
+            let hasWords = (flags & 0x0001) != 0
+            let hasXY = (flags & 0x0002) != 0
+            pos += 4
+            if hasWords {
+                if pos + 4 <= g.count {
+                    if hasXY {
+                        setI16(&out, pos, scl(Double(i16(g, pos)) * factor))
+                        setI16(&out, pos + 2, scl(Double(i16(g, pos + 2)) * factor))
+                    }
+                    pos += 4
+                } else { break }
+            } else {
+                if hasXY && pos + 2 <= g.count {
+                    let v1 = scl(Double(Int8(bitPattern: g[pos])) * factor)
+                    let v2 = scl(Double(Int8(bitPattern: g[pos + 1])) * factor)
+                    out[pos] = UInt8(bitPattern: Int8(clamping: v1))
+                    out[pos + 1] = UInt8(bitPattern: Int8(clamping: v2))
+                }
+                pos += 2
+            }
+            if (flags & 0x0008) != 0 { pos += 2 }
+            else if (flags & 0x0040) != 0 { pos += 4 }
+            else if (flags & 0x0080) != 0 { pos += 8 }
+            if (flags & 0x0020) == 0 { break }
+        }
+        return out
+    }
+
+    /// Rescale all TrueType metrics/outlines to 2048 unitsPerEm (SFUI's design units).
+    private static func normalizeUpem(_ m: inout [String: [UInt8]], factor: Double) {
+        guard var head = m["head"], head.count >= 54,
+              var hhea = m["hhea"], hhea.count >= 36,
+              var os2 = m["OS/2"], os2.count >= 78,
+              var hmtx = m["hmtx"],
+              let maxp = m["maxp"], maxp.count >= 6,
+              let glyf = m["glyf"], let loca = m["loca"] else { return }
+        let numGlyphs = be16(maxp, 4)
+        let numHM = be16(hhea, 34)
+        let indexToLoc = be16(head, 50)
+        var oldOffsets: [Int] = []
+        oldOffsets.reserveCapacity(numGlyphs + 1)
+        if indexToLoc == 0 {
+            guard loca.count >= (numGlyphs + 1) * 2 else { return }
+            for i in 0...numGlyphs { oldOffsets.append(Int(be16(loca, i * 2)) * 2) }
+        } else {
+            guard loca.count >= (numGlyphs + 1) * 4 else { return }
+            for i in 0...numGlyphs { oldOffsets.append(be32(loca, i * 4)) }
+        }
+        guard numHM > 0, hmtx.count >= numHM * 4 else { return }
+
+        // scale glyf + rebuild loca (long format)
+        var newGlyf: [UInt8] = []
+        var newLoca: [UInt8] = []
+        for i in 0..<numGlyphs {
+            put32(&newLoca, newGlyf.count)
+            let a = oldOffsets[i], b = oldOffsets[i + 1]
+            if b > a, a >= 0, b <= glyf.count {
+                let g = scaleGlyph(Array(glyf[a..<b]), factor)
+                newGlyf += g
+                while newGlyf.count % 4 != 0 { newGlyf.append(0) }
+            }
+        }
+        put32(&newLoca, newGlyf.count)
+
+        // scale hmtx
+        var newHmtx = hmtx
+        for i in 0..<numGlyphs {
+            if i < numHM {
+                let adv = scl(Double(be16(hmtx, i * 4)) * factor)
+                let lsb = scl(Double(i16(hmtx, i * 4 + 2)) * factor)
+                setI16(&newHmtx, i * 4, adv); setI16(&newHmtx, i * 4 + 2, lsb)
+            } else {
+                let o = numHM * 4 + (i - numHM) * 2
+                setI16(&newHmtx, o, scl(Double(i16(hmtx, o)) * factor))
+            }
+        }
+
+        // head
+        setI16(&head, 18, 2048)
+        for k in 0..<4 { setI16(&head, 36 + k * 2, scl(Double(i16(head, 36 + k * 2)) * factor)) }
+        setI16(&head, 50, 1) // long loca
+        // hhea
+        for off in [4, 6, 8, 10, 12, 14, 16, 22] {
+            setI16(&hhea, off, scl(Double(i16(hhea, off)) * factor))
+        }
+        // OS/2 vertical metrics + xAvg
+        for off in [10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 68, 70, 72, 74, 76] {
+            let raw = (off == 74 || off == 76) ? be16(os2, off) : i16(os2, off)
+            setI16(&os2, off, scl(Double(raw) * factor))
+        }
+        let os2Ver = be16(os2, 0)
+        if os2Ver >= 2 && os2.count >= 90 {
+            for off in [86, 88] { setI16(&os2, off, scl(Double(i16(os2, off)) * factor)) }
+        }
+        var advSum = 0, advCount = 0
+        for i in 0..<numGlyphs {
+            let adv: Int
+            if i < numHM { adv = be16(newHmtx, i * 4) }
+            else { adv = be16(newHmtx, (numHM - 1) * 4) }
+            if adv > 0 { advSum += adv; advCount += 1 }
+        }
+        if advCount > 0 { setI16(&os2, 2, min(32767, advSum / advCount)) }
+        if os2.count >= 64 { setI16(&os2, 62, 0b1000000) } // fsSelection: Regular
+        // post underline
+        if var post = m["post"], post.count >= 12 {
+            setI16(&post, 8, scl(Double(i16(post, 8)) * factor))
+            setI16(&post, 10, scl(Double(i16(post, 10)) * factor))
+            m["post"] = post
+        }
+        m["head"] = head; m["hhea"] = hhea; m["OS/2"] = os2
+        m["hmtx"] = newHmtx; m["glyf"] = newGlyf; m["loca"] = newLoca
+        // stale hinting / pixel-size metrics / unscaled GPOS
+        for t in ["GPOS", "fpgm", "prep", "cvt ", "VDMX", "LTSH", "hdmx"] { m.removeValue(forKey: t) }
+    }
+
     // MARK: - whole font patch
 
     /// Returns font data with a patched cmap and SFUI-compatible tables.
     /// When `template` (original SFUI.ttf) is given, the font keeps SFUI's fvar/STAT/avar/trak/MERG/meta
     /// tables and a zero gvar so iOS treats it as a proper system font (spacing/positioning rely on them).
+    /// TrueType fonts with a different unitsPerEm are rescaled to SFUI's 2048.
     /// Works on single-face TTF/OTF; returns nil otherwise.
     static func patchFont(_ data: Data, template: Data? = nil) -> Data? {
         var src = [UInt8](data)
@@ -338,6 +561,12 @@ enum FontCmapPatcher {
            let fvar = tplMap["fvar"], fvar.count >= 12 {
             let glyphCount = be16(maxp, 4)
             let axisCount = be16(fvar, 8)
+            if let head = srcMap["head"], head.count >= 20 {
+                let upem = be16(head, 18)
+                if upem > 0 && upem != 2048 {
+                    normalizeUpem(&srcMap, factor: 2048.0 / Double(upem))
+                }
+            }
             for k in ["HVAR", "MVAR", "VVAR", "fvar", "STAT", "avar", "trak", "MERG", "meta", "gvar", "vhea", "vmtx", "VORG"] {
                 srcMap.removeValue(forKey: k)
             }
