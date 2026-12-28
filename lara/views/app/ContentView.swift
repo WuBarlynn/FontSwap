@@ -18,6 +18,8 @@ struct ContentView: View {
     @State private var showSettings: Bool = false
     @State private var dlingkcache: Bool = false
     @State private var fetchingProfile: Bool = false
+    @State private var profileFetchStatus: String = ""
+    @Environment(\.scenePhase) private var scenePhase
 
     // FontSwap: font replacement state
     @State private var fontStatus: String = ""
@@ -106,6 +108,13 @@ struct ContentView: View {
                 fetchSignedProfile()
             }
         }
+        .onChange(of: scenePhase) { newPhase in
+            // When coming back to foreground (e.g. after granting network / Wi-Fi recovered),
+            // retry fetching the signed profile instead of showing "unsupported device".
+            if newPhase == .active && !mgr.profileReady && !fetchingProfile && !mgr.dsrunning && !profileFetchStatus.hasPrefix("not-found") {
+                fetchSignedProfile()
+            }
+        }
     }
 
     private func fetchSignedProfile() {
@@ -116,6 +125,7 @@ struct ContentView: View {
                 offsets_init()
                 mgr.profileReady = lara_profile_ready()
                 fetchingProfile = false
+                profileFetchStatus = status
                 print("[profileui] fetch result=\(ok ? 1 : 0) status=\(status) ready=\(mgr.profileReady ? 1 : 0)")
                 fflush(stdout)
             }
@@ -166,21 +176,35 @@ struct ContentView: View {
             }
             if !mgr.profileReady && !mgr.dsrunning && !mgr.dsready {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(L("Unsupported device or iOS build: no signed profile available"))
-                        .font(.footnote)
-                        .foregroundColor(.red)
+                    if profileFetchStatus.hasPrefix("not-found") {
+                        Text(L("Unsupported device or iOS build: no signed profile available"))
+                            .font(.footnote)
+                            .foregroundColor(.red)
+                        Text(L("This exploit supports iOS 27.0–27.2.1 with a signed profile. Refresh the profile cache or use a supported build."))
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    } else if fetchingProfile {
+                        Text("正在获取签名配置…").font(.footnote).foregroundColor(.secondary)
+                    } else {
+                        Text("暂时无法获取签名配置（可能未联网 / 没有网络权限，或网络超时）")
+                            .font(.footnote)
+                            .foregroundColor(.orange)
+                        Text("连上网络后点「重新获取」重试；这不是机型不支持。")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        if !profileFetchStatus.isEmpty {
+                            Text(profileFetchStatus).font(.caption2).foregroundColor(.secondary).monospaced()
+                        }
+                    }
                     Text(String(format: "%@ / %@", String(cString: lara_profile_current_machine()), String(cString: lara_profile_current_build())))
                         .font(.caption2)
                         .foregroundColor(.secondary)
                         .monospaced()
-                    Text(L("This exploit supports iOS 27.0–27.2.1 with a signed profile. Refresh the profile cache or use a supported build."))
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
                     Button(action: { fetchSignedProfile() }) {
                         if fetchingProfile {
-                            HStack { Text(L("Fetching Signed Profile...")); ProgressView() }
+                            HStack { Text("获取中…"); ProgressView() }
                         } else {
-                            Text(L("Fetch Signed Profile"))
+                            Text("重新获取签名配置")
                         }
                     }
                     .disabled(fetchingProfile)
