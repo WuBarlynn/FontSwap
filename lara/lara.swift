@@ -48,29 +48,7 @@ struct lara: App {
     
     var body: some Scene {
         WindowGroup {
-            TabView(selection: $selectedtab) {
-                ContentView()
-                    .tabItem {
-                        Image(systemName: "wrench.and.screwdriver.fill")
-                    }
-                    .tag(taboptions.applying)
-                
-                // FontSwap: font replacement hub
-                FontsHomeView(mgr: mgr)
-                    .tabItem {
-                        Image(systemName: "textformat")
-                    }
-                    .tag(taboptions.tweaks)
-                
-                // this too
-                if logsdisplaymode == .tabs {
-                    LogsView(logger: globallogger)
-                        .tabItem {
-                            Image(systemName: "terminal")
-                        }
-                        .tag(taboptions.logs)
-                }
-            }
+            ContentView()
             .environmentObject(mgr)
             .overlay {
                 if mgr.showrespring {
