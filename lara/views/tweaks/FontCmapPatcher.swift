@@ -173,15 +173,32 @@ enum FontCmapPatcher {
         if spaceGid == nil, let m = map4 { spaceGid = m[0x20] }
         guard let sp = spaceGid, sp != 0 else { return nil }
 
+        // dot/circle placeholders for symbols present in system fonts (password dots etc.)
+        let dotCodepoints: [UInt32] = [0x2027, 0x2219, 0x22C5, 0x2024, 0x25AA, 0x25E6,
+                                       0x2B24, 0x2981, 0x29BF, 0xFF65, 0xFE45, 0xFE46,
+                                       0x30FB, 0x00B7, 0x2022, 0x25CB, 0x25CF]
+        var dotGid: Int? = nil
+        for cand in [UInt32(0x25CF), 0x2022, 0x00B7, 0x2219, 0x2027] {
+            if let g = g12 { if let gg = format12Glyph(g, cand) { dotGid = gg; break } }
+            if dotGid == nil, let m = map4 { if let gg = m[cand] { dotGid = gg; break } }
+        }
         if var m = map4 {
             for cp in spaceCodepoints where cp <= 0xFFFF {
                 if m[cp] == nil { m[cp] = sp }
+            }
+            if let dg = dotGid {
+                for cp in dotCodepoints where cp <= 0xFFFF && m[cp] == nil { m[cp] = dg }
             }
             map4 = m
         }
         if var g = g12 {
             for cp in spaceCodepoints where !format12Contains(g, cp) {
                 g.append((cp, cp, sp))
+            }
+            if let dg = dotGid {
+                for cp in dotCodepoints where !format12Contains(g, cp) {
+                    g.append((cp, cp, dg))
+                }
             }
             g.sort { $0.0 < $1.0 }
             var merged: [(UInt32, UInt32, Int)] = []
