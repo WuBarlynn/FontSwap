@@ -66,9 +66,7 @@ struct ContentView: View {
                 }
                 AlertsSection
                 KRWSection
-                ChineseFontsSection
-                LatinFontsSection
-                FontToolsSection
+                FontLinksSection
                 ActionsSection
                 DebugSection
                 InlineLogsSection
@@ -452,6 +450,31 @@ struct ContentView: View {
             }
         }
     }
+    // MARK: - FontSwap: single main page linking to font subpages
+
+    @ViewBuilder
+    private var FontLinksSection: some View {
+        Section {
+            NavigationLink(destination: ChineseFontView(mgr: mgr)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("中文字体 (PingFang)").fontWeight(.medium)
+                    Text("9 款内置 · 268-face 自动适配 · 支持自定义导入").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            NavigationLink(destination: LatinFontView(mgr: mgr)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("英文字体 (SFUI)").fontWeight(.medium)
+                    Text("10 款内置（lara-fonts）").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !mgr.dsready {
+                Text("请先 Run Exploit → Initialize System").font(.footnote).foregroundStyle(.orange)
+            }
+        } header: {
+            HeaderLabel(text: "字体替换", icon: "textformat")
+        }
+    }
+
     // MARK: - FontSwap font sections
 
     private var chineseFontsSectionHeader: some View {
