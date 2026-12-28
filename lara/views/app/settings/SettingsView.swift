@@ -32,8 +32,6 @@ struct SettingsView: View {
     
     @AppStorage("selectedMethod") private var selectedMethod: method = .hybrid
     @AppStorage("keepAlive") private var keepAlive: Bool = false
-    @AppStorage("stashKRW") private var stashKRW: Bool = false
-    @AppStorage("keepSpringBoardRemoteCallAliveIOS16") private var keepSpringBoardRemoteCallAliveIOS16: Bool = false
     
     @State private var dlingkcache: Bool = false
     @State private var showkcacheimport: Bool = false
@@ -45,11 +43,7 @@ struct SettingsView: View {
     @AppStorage("logsdisplaymode") private var selectedlogdisplaymode: logsdisplaymode = .toolbar
     @AppStorage("loggerNoBS") private var loggerNoBS: Bool = true
     
-    @AppStorage("showFMInTabs") private var showFMInTabs: Bool = true
-    @AppStorage("selectedFMAppsDisplayMode") private var selectedFMAppsDisplayMode: fmAppsDisplayMode = .appName
-    @AppStorage("fmRecursiveSearch") private var fmRecursiveSearch: Bool = false
     
-    @AppStorage("rcDockUnlimited") private var rcDockUnlimited: Bool = false
     @AppStorage("appLanguage") private var appLanguage: String = AppLanguage.system.rawValue
     
     var body: some View {
@@ -236,68 +230,6 @@ struct SettingsView: View {
                     .pickerStyle(.menu)
                 }
                 
-                Section(header: HeaderLabel(text: "File Manager", icon: "folder"), footer: Text("Display Mode lets you change the way app folders get displayed in the file manager.")) {
-                    Picker("Display Mode", selection: $selectedFMAppsDisplayMode) {
-                        ForEach(fmAppsDisplayMode.allCases, id: \.self) { mode in
-                            Text(L(mode.rawValue)).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    Toggle("Recursive Search in File Manager", isOn: $fmRecursiveSearch)
-                    Toggle("Show File Manager in Tabs", isOn: $showFMInTabs)
-                }
-                
-                #if !DISABLE_REMOTECALL
-                Section(header: HeaderLabel(text: "RemoteCall", icon: "syringe")) {
-                    Toggle("Stash KRW primitives", isOn: $stashKRW)
-                        .onChange(of: stashKRW) { enabled in
-                            if enabled && isIOS16() {
-                                Alertinator.shared.alert(
-                                    title: "iOS 16 Warning",
-                                    body: "Saving KRW on iOS 16 is currently unstable. If it fails, manually stash KRW a few more times."
-                                )
-                            }
-                        }
-                    if isIOS16() {
-                        Toggle("Keep SpringBoard RemoteCall alive in background", isOn: $keepSpringBoardRemoteCallAliveIOS16)
-                        Text("Warning: If Lara exits while RemoteCall is active, SpringBoard may respring.")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(.red)
-
-                        Button {
-                            guard !stashingKRWNow else { return }
-                            stashingKRWNow = true
-                            mgr.stashKRWToLaunchd { success in
-                                stashingKRWNow = false
-                                if success {
-                                    Alertinator.shared.alert(
-                                        title: "KRW Stashed",
-                                        body: "KRW primitives were successfully stashed to launchd."
-                                    )
-                                } else {
-                                    let error = mgr.rcLastError ?? "Please try manually stashing KRW a few more times."
-                                    Alertinator.shared.alert(
-                                        title: "Failed to Stash KRW",
-                                        body: error
-                                    )
-                                }
-                            }
-                        } label: {
-                            if stashingKRWNow {
-                                HStack {
-                                    Text("Stashing KRW to launchd...")
-                                    Spacer()
-                                    ProgressView()
-                                }
-                            } else {
-                                Text("Stash KRW to launchd now")
-                            }
-                        }
-                        .disabled(!mgr.dsready || mgr.rcrunning || stashingKRWNow)
-                    }
-                    Toggle("Allow >10 dock icons", isOn: $rcDockUnlimited)
-                }
-                #endif
             }
             .navigationTitle("Settings")
             .fileImporter(isPresented: $showkcacheimport, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
