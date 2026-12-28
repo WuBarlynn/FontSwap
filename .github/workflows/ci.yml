@@ -31,8 +31,7 @@ jobs:
               with open(p,'rb') as f: magic=f.read(4)
               n = struct.unpack('>I', open(p,'rb').read(12)[8:12])[0]
               print(p, magic, 'faces=', n)
-              expected = 32 if p.endswith('PingFangUI-975All.ttc') else 268
-              if magic != b'ttcf' or n != expected: ok = False
+              if magic != b'ttcf' or n != 268: ok = False
           for p in sorted(glob.glob('lara/other/latinfonts/*.ttf')):
               with open(p,'rb') as f: magic=f.read(4)
               print(p, magic, 'bytes=', __import__('os').path.getsize(p))
