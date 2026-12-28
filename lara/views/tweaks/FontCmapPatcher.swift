@@ -267,10 +267,45 @@ enum FontCmapPatcher {
         return out
     }
 
+    // MARK: - SFUI template merge (same approach as larafonts fontpatch.py)
+
+    private static func parseTables(_ bytes: [UInt8]) -> [String: [UInt8]]? {
+        guard bytes.count >= 12 else { return nil }
+        let numTables = be16(bytes, 4)
+        guard numTables > 0, 12 + numTables * 16 <= bytes.count else { return nil }
+        var out: [String: [UInt8]] = [:]
+        for i in 0..<numTables {
+            let p = 12 + i * 16
+            let tag = String(bytes: bytes[p..<p + 4], encoding: .ascii) ?? ""
+            let off = be32(bytes, p + 8); let len = be32(bytes, p + 12)
+            guard off >= 0, len >= 0, off + len <= bytes.count else { return nil }
+            out[tag] = Array(bytes[off..<off + len])
+        }
+        return out
+    }
+
+    /// Zero-variation gvar matching the template's axis count (glyphs keep their 400-weight outlines).
+    private static func zeroGvar(axisCount: Int, glyphCount: Int) -> [UInt8] {
+        let total = 20 + (glyphCount + 1) * 2
+        var out: [UInt8] = []
+        put32(&out, 0x00010000)
+        put16(&out, axisCount)
+        put16(&out, 0)                  // sharedTupleCount
+        put32(&out, total)              // sharedTuplesOffset
+        put16(&out, glyphCount)
+        put16(&out, 0)                  // flags
+        put32(&out, total)              // glyphVariationDataArrayOffset
+        for _ in 0..<(glyphCount + 1) { put16(&out, 0) }
+        return out
+    }
+
     // MARK: - whole font patch
 
-    /// Returns font data with a patched cmap. Works on single-face TTF/OTF; returns nil otherwise.
-    static func patchFont(_ data: Data) -> Data? {
+    /// Returns font data with a patched cmap and SFUI-compatible tables.
+    /// When `template` (original SFUI.ttf) is given, the font keeps SFUI's fvar/STAT/avar/trak/MERG/meta
+    /// tables and a zero gvar so iOS treats it as a proper system font (spacing/positioning rely on them).
+    /// Works on single-face TTF/OTF; returns nil otherwise.
+    static func patchFont(_ data: Data, template: Data? = nil) -> Data? {
         var src = [UInt8](data)
         guard src.count >= 12 else { return nil }
         if src[0] == 0x74 && src[1] == 0x74 && src[2] == 0x63 && src[3] == 0x66 { return nil } // ttcf: skip
@@ -279,6 +314,7 @@ enum FontCmapPatcher {
         guard numTables > 0, 12 + numTables * 16 <= src.count else { return nil }
         var tabs: [(tag: [UInt8], data: [UInt8])] = []
         tabs.reserveCapacity(numTables)
+        var srcMap: [String: [UInt8]] = [:]
         for i in 0..<numTables {
             let p = 12 + i * 16
             let tag = Array(src[p..<p + 4])
@@ -294,6 +330,22 @@ enum FontCmapPatcher {
                 td = systemNameTable()
             }
             tabs.append((tag, td))
+            srcMap[tagStr] = td
+        }
+        if let template = template, srcMap["glyf"] != nil,
+           let maxp = srcMap["maxp"], maxp.count >= 6,
+           let tplMap = parseTables([UInt8](template)),
+           let fvar = tplMap["fvar"], fvar.count >= 12 {
+            let glyphCount = be16(maxp, 4)
+            let axisCount = be16(fvar, 8)
+            for k in ["HVAR", "MVAR", "VVAR", "fvar", "STAT", "avar", "trak", "MERG", "meta", "gvar", "vhea", "vmtx", "VORG"] {
+                srcMap.removeValue(forKey: k)
+            }
+            for k in ["fvar", "STAT", "avar", "trak", "MERG", "meta", "name"] {
+                if let d = tplMap[k] { srcMap[k] = d }
+            }
+            srcMap["gvar"] = zeroGvar(axisCount: axisCount, glyphCount: glyphCount)
+            tabs = srcMap.map { (tag: Array($0.key.utf8), data: $0.value) }
         }
         tabs.sort { $0.tag.lexicographicallyPrecedes($1.tag) }
         // layout

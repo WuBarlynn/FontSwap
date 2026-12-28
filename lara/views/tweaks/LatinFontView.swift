@@ -103,11 +103,17 @@ struct LatinFontView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            // Patch missing whitespace codepoints into the cmap before applying.
+            // Patch cmap + transplant SFUI template tables (fvar/STAT/avar/trak/MERG/meta/gvar)
+            // so iOS treats the imported font as a real system font with correct spacing/positioning.
             var sourceURL = url
             var tmpURL: URL? = nil
             if let data = try? Data(contentsOf: url) {
-                let patched = FontCmapPatcher.patchFont(data) ?? data
+                let backup = FontOverwriteSafety.backupURL(for: laramgr.fontpath)
+                var template = try? Data(contentsOf: backup)
+                if template == nil || (template?.count ?? 0) < 12 {
+                    template = FontOverwriteSafety.readFile(mgr, laramgr.fontpath)
+                }
+                let patched = FontCmapPatcher.patchFont(data, template: template) ?? data
                 let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("custom-latin-\(UUID().uuidString).ttf")
                 if (try? patched.write(to: tmp)) != nil {
                     tmpURL = tmp
