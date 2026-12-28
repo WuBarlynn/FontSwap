@@ -10,6 +10,7 @@ struct LatinFontView: View {
     @ObservedObject var mgr: laramgr
     @State private var status: String = ""
     @State private var working = false
+    @State private var showRespringPrompt = false
 
     private let fonts: [(title: String, resource: String)] = [
         ("Chococooky", "Chococooky"),
@@ -34,8 +35,18 @@ struct LatinFontView: View {
                     Text("请先 Run Exploit 并初始化系统").font(.footnote).foregroundStyle(.orange)
                 }
                 ForEach(fonts, id: \.resource) { f in
-                    Button(f.title) { apply(f) }
-                        .disabled(working || !mgr.dsready)
+                    Button {
+                        apply(f)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(f.title).fontWeight(.medium)
+                            Text("The quick brown fox 0123456789")
+                                .font(FontPreviewCache.shared.font(resource: f.resource, ext: "ttf", nameContains: nil, size: 20) ?? .body)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                        }
+                    }
+                    .disabled(working || !mgr.dsready)
                 }
             } header: {
                 Text("英文字体 (SFUI)")
@@ -56,6 +67,12 @@ struct LatinFontView: View {
             }
         }
         .navigationTitle("英文字体")
+        .alert("需要注销生效", isPresented: $showRespringPrompt) {
+            Button("立即注销") { mgr.respring() }
+            Button("稍后", role: .cancel) { }
+        } message: {
+            Text("字体已写入并清理字体缓存。注销（Respring）后生效，现在注销吗？")
+        }
     }
 
     private func apply(_ f: (title: String, resource: String)) {
@@ -74,9 +91,9 @@ struct LatinFontView: View {
                 self.working = false
                 if res.ok {
                     lara_flush_font_caches()
-                    self.status = "已应用 \(f.title)，正在注销…"
+                    self.status = "已应用 \(f.title)，等待注销生效"
                     mgr.logmsg("[LatinFont] applied \(f.title): \(res.message)")
-                    mgr.respring()
+                    self.showRespringPrompt = true
                 } else {
                     self.status = res.message
                     mgr.logmsg("[LatinFont] failed \(f.title): \(res.message)")
@@ -92,8 +109,8 @@ struct LatinFontView: View {
             DispatchQueue.main.async {
                 if res.ok {
                     lara_flush_font_caches()
-                    status = "已还原，正在注销…"
-                    mgr.respring()
+                    status = "已还原，等待注销生效"
+                    showRespringPrompt = true
                 } else {
                     status = res.message
                 }

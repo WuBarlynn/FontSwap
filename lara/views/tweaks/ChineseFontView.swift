@@ -13,6 +13,7 @@ struct ChineseFontView: View {
     @State private var status: String = ""
     @State private var working = false
     @State private var showImporter = false
+    @State private var showRespringPrompt = false
 
     private let target = "/System/Library/PrivateFrameworks/FontServices.framework/CorePrivate/PingFangUI.ttc"
 
@@ -41,8 +42,12 @@ struct ChineseFontView: View {
                     Button {
                         apply(f)
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(f.title).fontWeight(.medium)
+                            Text("永和九年，你好世界 Hello Aa 123")
+                                .font(FontPreviewCache.shared.font(resource: (f.resource as NSString).deletingPathExtension, ext: (f.resource as NSString).pathExtension, nameContains: "TextSC-Regular", size: 20) ?? .body)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
                             Text(f.desc).font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -83,6 +88,12 @@ struct ChineseFontView: View {
             }
         }
         .navigationTitle("中文字体")
+        .alert("需要注销生效", isPresented: $showRespringPrompt) {
+            Button("立即注销") { mgr.respring() }
+            Button("稍后", role: .cancel) { }
+        } message: {
+            Text("字体已写入并清理字体缓存。注销（Respring）后生效，现在注销吗？")
+        }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 applyCustom(url: url)
@@ -137,9 +148,9 @@ struct ChineseFontView: View {
                 self.working = false
                 if ok {
                     lara_flush_font_caches()
-                    self.status = "已应用自定义字体（\(builtSize) 字节 TTC），正在注销…"
+                    self.status = "已应用自定义字体（\(builtSize) 字节 TTC），等待注销生效"
                     mgr.logmsg("[ChineseFont] custom applied: \(msg)")
-                    mgr.respring()
+                    self.showRespringPrompt = true
                 } else {
                     self.status = "失败：\(msg)"
                     mgr.logmsg("[ChineseFont] custom failed: \(msg)")
@@ -192,9 +203,9 @@ struct ChineseFontView: View {
                 self.working = false
                 if ok {
                     lara_flush_font_caches()
-                    self.status = "已应用 \(f.title)，正在注销…"
+                    self.status = "已应用 \(f.title)，等待注销生效"
                     mgr.logmsg("[ChineseFont] applied \(f.title): \(msg)")
-                    mgr.respring()
+                    self.showRespringPrompt = true
                 } else {
                     self.status = "失败：\(msg)"
                     mgr.logmsg("[ChineseFont] failed \(f.title): \(msg)")
@@ -216,9 +227,9 @@ struct ChineseFontView: View {
             DispatchQueue.main.async {
                 if res.ok {
                     lara_flush_font_caches()
-                    status = "已还原，respring 生效"
+                    status = "已还原，等待注销生效"
                     mgr.logmsg("[ChineseFont] restored backup: \(res.message)")
-                    mgr.respring()
+                    showRespringPrompt = true
                 } else {
                     status = "还原失败：\(res.message)"
                 }
