@@ -53,12 +53,17 @@ struct LatinFontView: View {
                     }
                     .disabled(working || !mgr.dsready)
                 }
+            } header: {
+                Text("英文字体 (SFUI)")
+            }
+
+            Section {
                 Button("选择字体文件并应用…") { showImporter = true }
                     .disabled(working || !mgr.dsready)
                 Text("选任意英文 .ttf/.otf（文件需小于原 SFUI.ttf，约 7.5MB）")
                     .font(.caption).foregroundStyle(.secondary)
             } header: {
-                Text("英文字体 (SFUI)")
+                Text("自定义英文字体")
             }
 
             Section {
