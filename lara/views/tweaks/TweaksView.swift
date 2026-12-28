@@ -66,7 +66,6 @@ struct TweaksView: View {
                     NavigationLink("MobileGestalt", destination: GestaltView(mgr: mgr))
                         .disabled(!mgr.sbxready)
                     NavigationLink("Font Overwrite", destination: FontPicker(mgr: mgr))
-                    NavigationLink("中文字体 (PingFang)", destination: ChineseFontView(mgr: mgr))
                         .disabled(!mgr.vfsready)
                     NavigationLink("SystemColor Patcher", destination: SystemColor(mgr: mgr))
                         .disabled(!mgr.sbxready || !mgr.vfsready)

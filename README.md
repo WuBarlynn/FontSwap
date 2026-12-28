@@ -41,8 +41,8 @@ Chococooky、Comic Sans MS、DejaVu Sans Condensed / Sans Mono / Serif、Fira Sa
 3. 第二个页签 **字体**：
    - **中文字体** → 点内置字体或「选择字体文件并应用…」
    - **英文字体** → 点内置字体
-4. App 会自动写文件 → 清 fontd 缓存 → respring
-5. 想恢复原字体：点内置的「还原原字体」（或直接重启手机，系统卷上的替换重启即失效）
+4. App 会自动写文件 → 清 fontd 缓存 → 弹窗确认后 respring
+5. **注意：字体替换只在本次开机内生效——重启 iPhone 后自动恢复系统默认字体**，需要重新 Run Exploit → Initialize System 再应用。想立刻恢复原字体可点「还原默认中文字体 / 英文字体」
 
 ## 相对 lara-f2 的改动
 

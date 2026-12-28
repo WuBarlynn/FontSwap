@@ -26,14 +26,18 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Text("基于 lara-f2 改造 · 原项目 rooootdev/lara")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 AlertsSection
                 KRWSection
-                RCSection
                 ActionsSection
                 DebugSection
                 InlineLogsSection
             }
-            .navigationTitle("lara")
+            .navigationTitle("FontSwap")
             .toolbar {
                 if selectedlogsdisplaymode == .toolbar {
                     Button(action: {
