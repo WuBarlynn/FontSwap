@@ -243,6 +243,30 @@ enum FontCmapPatcher {
         return out
     }
 
+    // MARK: - system font name (SFUI impersonation)
+
+    /// Minimal name table matching patched larafonts ("System Font" / ".SFUI-Regular").
+    static func systemNameTable() -> [UInt8] {
+        let recs: [(Int, String)] = [
+            (1, "System Font"), (2, "Regular"), (3, ".SF UI; 18.0d9e1; 2022-05-11"),
+            (4, "System Font"), (6, ".SFUI-Regular"),
+        ]
+        var strings: [UInt8] = []
+        var entries: [(Int, Int, Int)] = [] // nid, len, off
+        for (nid, str) in recs {
+            let d = Array(str.data(using: .utf16BigEndian) ?? Data())
+            entries.append((nid, d.count, strings.count))
+            strings += d
+        }
+        var out: [UInt8] = []
+        put16(&out, 0); put16(&out, entries.count); put16(&out, 6 + 12 * entries.count)
+        for e in entries {
+            put16(&out, 3); put16(&out, 1); put16(&out, 0x409); put16(&out, e.0); put16(&out, e.1); put16(&out, e.2)
+        }
+        out += strings
+        return out
+    }
+
     // MARK: - whole font patch
 
     /// Returns font data with a patched cmap. Works on single-face TTF/OTF; returns nil otherwise.
@@ -261,9 +285,13 @@ enum FontCmapPatcher {
             let off = be32(src, p + 8); let len = be32(src, p + 12)
             guard off >= 0, len >= 0, off + len <= src.count else { return nil }
             var td = Array(src[off..<off + len])
-            if String(bytes: tag, encoding: .ascii) == "cmap" {
+            let tagStr = String(bytes: tag, encoding: .ascii) ?? ""
+            if tagStr == "cmap" {
                 guard let patched = patchCmap(td) else { return nil }
                 td = patched
+            } else if tagStr == "name" {
+                // Rename to .SFUI-Regular / System Font so iOS treats it as the system font
+                td = systemNameTable()
             }
             tabs.append((tag, td))
         }
